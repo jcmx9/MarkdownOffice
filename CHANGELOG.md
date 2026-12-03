@@ -5,6 +5,16 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [26.12.0] - 2026-12-03
+
+### Changed
+- A Present starts as the agenda: only the chapter headings (and text before the first heading) show, no section is open yet, also when the note starts with a heading and also with the outline shown; the first step opens a section as before
+- Present's outline lists only the chapters, all closed at the start; the chapter of the section shown opens by itself, and a chevron there opens or closes a chapter in the outline only, the folds in the text stay untouched
+
+### Fixed
+- A Present now really starts at the very top of page one: the scroll to the first chapter heading no longer wins over it
+- Showing or hiding the outline while presenting no longer puts a blinking cursor into the text
+
 ## [26.11.0] - 2026-11-25
 
 ### Changed

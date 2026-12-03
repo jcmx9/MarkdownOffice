@@ -89,7 +89,13 @@ test('Present with the outline shown: chapter headings off the path are hidden t
   const line = (text: string) => page.locator('.cm-line', { hasText: text })
   await clickMenu(app, 'toggle-present')
   await expect(page.locator('body.mdo-mode-present')).toHaveCount(1)
-  // Present starts on page one; the arrow keys lead to the second chapter.
+  // Present starts as the agenda: the chapter headings only, though the note starts with one.
+  await expect(line('Eins').first()).toBeVisible()
+  await expect(line('Zwei').first()).toBeVisible()
+  await expect(line('Text unter eins.')).toHaveCount(0)
+  // The arrow keys open the first section and lead on to the second chapter.
+  await page.keyboard.press('ArrowRight')
+  await expect(line('Text unter eins.')).toBeVisible()
   await page.keyboard.press('ArrowRight')
   await expect(line('Geheimes im Unterkapitel.')).toBeVisible()
   await page.keyboard.press('ArrowRight')

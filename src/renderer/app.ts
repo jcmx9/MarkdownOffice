@@ -26,10 +26,12 @@ import type {
 } from '../shared/types'
 import { AutosaveScheduler } from './editor/autosave'
 import {
+  focusAgenda,
   focusCompartment,
   focusExtensions,
   focusHiddenField,
   focusStepTarget,
+  setFocusAgenda,
 } from './editor/focus'
 import { frontmatterFields, frontmatterRange } from './editor/frontmatter'
 import { headerHidden, headerToggleSpec, moveOutOfHeader } from './editor/header'
@@ -322,7 +324,10 @@ export class App {
     this.outline = new OutlineSync(
       new Outline(root.outline, {
         jump: (e) => jumpToEntry(this.editor, e, this.mode === 'present'),
-        toggle: (e) => toggleEntryFold(this.editor, e),
+        // Present: a chapter opens in the outline only, the text's folds stay the user's own.
+        toggle: (e) => {
+          if (!this.outline.toggleChapter(e)) toggleEntryFold(this.editor, e)
+        },
         fitted: (em) => root.outlineGrip.setAttribute('aria-valuenow', String(Math.round(em))),
       }),
       () => (this.shownId === null ? null : this.editor.state),
@@ -1538,7 +1543,8 @@ export class App {
       .saveSession({ outline: { ...this.outlineOn } })
       .catch((e: unknown) => console.error('saveSession(outline) failed', e))
     this.refresh()
-    this.editor.focus()
+    // Presenting, not editing: a quiet cursor (and the agenda a Present starts with) stays.
+    if (!this.editor.state.field(quietCursor, false)) this.editor.focus()
   }
 
   /**
@@ -1548,6 +1554,8 @@ export class App {
    */
   private applyOutline(): void {
     const visible = this.outlineOn[this.mode] && this.shownId !== null
+    // Present lists the chapters only, each closed until its section is shown (chapterView).
+    this.outline.setChaptersOnly(this.mode === 'present')
     this.outline.setVisible(visible)
     this.root.outlineGrip.hidden = !visible
     if (visible && this.outlineShownIn !== this.mode) {
@@ -1987,6 +1995,9 @@ export class App {
     }).state
     if (this.mode === 'present' || (this.effectiveView(tab.path) === 'preview' && tab.headerHidden))
       state = state.update(moveOutOfHeader(state)).state
+    // Last, after every cursor move above: a Present still showing its agenda keeps it.
+    if (old.field(focusAgenda, false))
+      state = state.update({ effects: setFocusAgenda.of(true) }).state
     const changes = textChange(old.doc.toString(), state.doc.toString())
     const wasOnDisk = tab.onDisk
     tab.bom = note.bom
