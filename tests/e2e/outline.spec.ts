@@ -193,12 +193,17 @@ test('Present: a click jumps without caret or Markdown, arrow pointer; a click i
   await expect(page.locator('body.mdo-mode-present')).toHaveCount(1)
   await clickMenu(app, 'toggle-outline')
   await expect(outline(page)).toBeVisible()
+  // Present lists the chapters only, all closed at the start (the agenda).
+  await expect(labels(page)).toHaveText(['Alpha', 'Beta'])
+  await expect(page.locator('.cm-line', { hasText: 'Text alpha.' })).toHaveCount(0)
   expect(
     await labels(page)
-      .nth(3)
+      .nth(1)
       .evaluate((el) => getComputedStyle(el).cursor),
   ).toBe('default')
-  await labels(page).nth(3).click()
+  await labels(page).nth(1).click()
+  // The chapter shown opens in the outline, the other one stays closed.
+  await expect(labels(page)).toHaveText(['Alpha', 'Beta', 'Beta eins'])
   await expect(page.locator('.cm-content')).not.toBeFocused()
   // The heading stays rendered: no `# ` revealed at the cursor.
   const beta = page.locator('.cm-line', { hasText: 'Beta' }).first()

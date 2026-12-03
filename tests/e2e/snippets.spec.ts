@@ -90,6 +90,8 @@ test('Present: first Esc closes the list, second Esc leaves Present', async () =
   const { app, page } = await launch({ dirs, args: [note] })
   await clickMenu(app, 'toggle-present')
   await expect(page.locator('body.mdo-mode-present')).toHaveCount(1)
+  // Present starts as the agenda (headings only); the first step opens the section.
+  await page.keyboard.press('ArrowRight')
   await page.locator('.cm-line', { hasText: 'Text' }).click()
   await page.keyboard.press('End')
   await page.keyboard.type(' :mee')
