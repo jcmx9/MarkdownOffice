@@ -6,6 +6,7 @@ import {
   Facet,
   Prec,
   type Range,
+  StateEffect,
   StateField,
 } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, keymap, scrollPastEnd } from '@codemirror/view'
@@ -26,6 +27,28 @@ export const focusCompartment = new Compartment()
 export const focusPathOnly = Facet.define<boolean, boolean>({
   combine: (values) => values.some(Boolean),
 })
+
+/** Opens (true) or ends the agenda (focusAgenda). */
+export const setFocusAgenda = StateEffect.define<boolean>()
+
+/**
+ * The agenda a Present starts with (owner, 2026-12-02): no section is open yet, so the audience
+ * sees only the chapter headings (and the text before the first one), also when the note starts
+ * with a heading right behind the header and also with the outline shown (focusPathOnly). The
+ * cursor cannot say this: behind the header it may already stand on the first heading. Ends with
+ * the first cursor move (a step, an outline click, a click into the text), which opens a section
+ * as usual. Lives in focusExtensions only, so without focus there is no agenda.
+ */
+export const focusAgenda = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    let next = tr.selection ? false : value
+    for (const e of tr.effects) if (e.is(setFocusAgenda)) next = e.value
+    return next
+  },
+})
+
+const agendaOn = (state: EditorState): boolean => state.field(focusAgenda, false) === true
 
 const HEADING = /^(ATX|Setext)Heading([1-6])$/
 
@@ -84,17 +107,19 @@ function bodyRange(
  * all other text are hidden. The chapter level is the highest heading level in the note (H1,
  * or H2 in a note without H1), so a note without H1 still keeps an agenda. The active section
  * is the deepest heading at or before `pos`. Text before the first heading (front matter,
- * intro) is never hidden: the header toggle owns the front matter.
+ * intro) is never hidden: the header toggle owns the front matter. `agenda` (focusAgenda): no
+ * section is active and every chapter heading shows, whatever `pathOnly` says.
  */
 export function focusHiddenRanges(
   state: EditorState,
   pos: number,
   pathOnly = state.facet(focusPathOnly),
+  agenda = agendaOn(state),
 ): { from: number; to: number }[] {
   const hs = headings(state)
   if (hs.length === 0) return []
   const top = Math.min(...hs.map((h) => h.level))
-  const active = activeIndex(hs, pos)
+  const active = agenda ? -1 : activeIndex(hs, pos)
   // The path: the active heading and every enclosing one (each a level higher than the last).
   const path = new Set<number>()
   let level = 7
@@ -108,8 +133,8 @@ export function focusHiddenRanges(
   // Each heading is two parts: its own line(s) and the body lines up to the next heading.
   const parts: { from: number; to: number; hidden: boolean }[] = []
   hs.forEach((h, i) => {
-    const agenda = !pathOnly && h.level === top
-    parts.push({ from: h.from, to: h.to, hidden: !(agenda || path.has(i)) })
+    const chapter = (agenda || !pathOnly) && h.level === top
+    parts.push({ from: h.from, to: h.to, hidden: !(chapter || path.has(i)) })
     const body = bodyRange(state, hs, i)
     if (body) parts.push({ ...body, hidden: i !== active })
   })
@@ -128,7 +153,8 @@ export function focusHiddenRanges(
  * Where PageDown (dir 1) or PageUp (dir -1) moves the cursor in focus mode: the end of the first
  * line of the next or previous heading that has text of its own, so every step shows a filled
  * slide (a chapter heading followed directly by a sub-heading is skipped; the path still shows
- * it). Null at the first or last such heading, or without headings.
+ * it). Null at the first or last such heading, or without headings. From the agenda the first
+ * step forward opens the first such heading, wherever the cursor stands.
  */
 export function focusStepTarget(state: EditorState, pos: number, dir: 1 | -1): number | null {
   const hs = headings(state)
@@ -136,7 +162,7 @@ export function focusStepTarget(state: EditorState, pos: number, dir: 1 | -1): n
     const body = bodyRange(state, hs, i)
     return body !== null && state.doc.sliceString(body.from, body.to).trim() !== ''
   }
-  const active = activeIndex(hs, pos)
+  const active = agendaOn(state) ? -1 : activeIndex(hs, pos)
   for (let i = active + dir; i >= 0 && i < hs.length; i += dir) {
     const h = hs[i]
     if (h && filled(i)) return state.doc.lineAt(h.from).to
@@ -178,8 +204,9 @@ const focusKeys = Prec.high(
   ]),
 )
 
-/** Start of the active heading for `pos`, -1 before the first heading. */
-function activeOf(state: EditorState, pos: number): number {
+/** Start of the active heading for `pos`, -1 before the first heading and in the agenda. */
+function activeOf(state: EditorState, pos: number, agenda = false): number {
+  if (agenda) return -1
   const hs = headings(state)
   return hs[activeIndex(hs, pos)]?.from ?? -1
 }
@@ -189,13 +216,16 @@ function activeOf(state: EditorState, pos: number): number {
  * top of the view: the hidden text above changes, and without this the new slide could sit at
  * the bottom of the window. Appended after the transaction's own scroll request, so it wins.
  * Only for cursor moves: an edit keeps the view where the typing is (and the start state's
- * headings are the transaction's, without computing tr.state twice).
+ * headings are the transaction's, without computing tr.state twice). Not when the agenda opens:
+ * a Present starts at the very top of page one, and this scroll to the first chapter heading
+ * used to win over it (owner, 2026-12-02). Leaving the agenda always counts as a new section.
  */
 const scrollToSection = EditorState.transactionExtender.of((tr) => {
   if (!tr.selection || tr.docChanged) return null
+  if (tr.effects.some((e) => e.is(setFocusAgenda) && e.value)) return null
   const s = tr.startState
   const head = tr.newSelection.main.head
-  if (activeOf(s, s.selection.main.head) === activeOf(s, head)) return null
+  if (activeOf(s, s.selection.main.head, agendaOn(s)) === activeOf(s, head)) return null
   const top = pathTop(s, head)
   return top === null
     ? null
@@ -223,7 +253,8 @@ export const focusHiddenField = StateField.define<DecorationSet>({
       tr.selection ||
       syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
       // The outline shown or hidden in Present (focusPathOnly).
-      tr.state.facet(focusPathOnly) !== tr.startState.facet(focusPathOnly)
+      tr.state.facet(focusPathOnly) !== tr.startState.facet(focusPathOnly) ||
+      agendaOn(tr.state) !== agendaOn(tr.startState)
     )
       return build(tr.state)
     return value
@@ -240,6 +271,7 @@ export function focusExtensions(on: boolean, pathOnly = false): Extension {
   return on
     ? [
         focusPathOnly.of(pathOnly),
+        focusAgenda,
         focusHiddenField,
         // Room below the last line, so even a short last slide can sit at the top of the view.
         scrollPastEnd(),

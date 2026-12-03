@@ -3,11 +3,13 @@ import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
 import {
+  focusAgenda,
   focusCompartment,
   focusExtensions,
   focusHiddenField,
   focusHiddenRanges,
   focusStepTarget,
+  setFocusAgenda,
 } from '../../../src/renderer/editor/focus'
 import { mdoMarkdown } from '../../../src/renderer/editor/markdown'
 import { createState } from '../../../src/renderer/editor/setup'
@@ -243,5 +245,74 @@ describe('path only (Present with the outline shown)', () => {
     }).state
     expect(lines(on)).toContain(at('# Zwei'))
     expect(lines(s)).not.toContain(at('# Zwei'))
+  })
+})
+
+describe('agenda (the start of a Present)', () => {
+  const agenda = (cursor: number, pathOnly = false) =>
+    parsed(
+      EditorState.create({
+        doc: DOC,
+        selection: { anchor: cursor },
+        extensions: [mdoMarkdown(), focusCompartment.of(focusExtensions(true, pathOnly))],
+      }),
+    ).update({ effects: setFocusAgenda.of(true) }).state
+  const shown = (s: EditorState) => {
+    const hidden = s.field(focusHiddenField)
+    const out: string[] = []
+    for (let n = 1; n <= s.doc.lines; n++) {
+      const line = s.doc.line(n)
+      let covered = false
+      hidden.between(line.from, line.to, (from, to) => {
+        if (from <= line.from && to >= line.to) covered = true
+      })
+      if (!covered) out.push(line.text)
+    }
+    return out
+  }
+
+  it('shows only the chapter headings, though the cursor stands on the first one', () => {
+    expect(shown(agenda(0))).toEqual(['# Eins', '# Zwei'])
+  })
+
+  it('also with the outline shown (path only), where they are hidden otherwise', () => {
+    expect(shown(agenda(0, true))).toEqual(['# Eins', '# Zwei'])
+  })
+
+  it('text before the first heading stays', () => {
+    const s = parsed(
+      EditorState.create({
+        doc: 'Vorab\n\n# A\ntext\n# B\nmehr',
+        extensions: [mdoMarkdown(), focusCompartment.of(focusExtensions(true))],
+      }),
+    ).update({ effects: setFocusAgenda.of(true) }).state
+    expect(shown(s)).toEqual(['Vorab', '', '# A', '# B'])
+  })
+
+  it('the first step forward opens the first section with text, none goes back', () => {
+    const s = agenda(0)
+    expect(focusStepTarget(s, 0, 1)).toBe('# Eins'.length)
+    expect(focusStepTarget(s, 0, -1)).toBeNull()
+  })
+
+  it('ends with the first cursor move, which opens that section and scrolls to it', () => {
+    const s = agenda(0)
+    const tr = s.update({ selection: { anchor: '# Eins'.length } })
+    expect(tr.state.field(focusAgenda)).toBe(false)
+    expect(shown(tr.state)).toEqual(['# Eins', 'Intro eins', '# Zwei'])
+    // Same heading as the cursor stood on, still a new slide: scrolled to its top.
+    expect(tr.effects).toHaveLength(1)
+  })
+
+  it('opening it never scrolls to the first chapter: the page stays at the very top', () => {
+    const s = state(DOC, at('Text 2A'))
+    const tr = s.update({ selection: { anchor: 0 }, effects: setFocusAgenda.of(true) })
+    expect(tr.state.field(focusAgenda)).toBe(true)
+    expect(tr.effects).toHaveLength(1)
+  })
+
+  it('without focus there is no agenda', () => {
+    const s = state(DOC, 0, false).update({ effects: setFocusAgenda.of(true) }).state
+    expect(s.field(focusAgenda, false)).toBeUndefined()
   })
 })

@@ -2,13 +2,14 @@
 import { foldEffect, foldedRanges, unfoldAll } from '@codemirror/language'
 import { EditorView } from '@codemirror/view'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { focusCompartment, focusExtensions } from '../../../src/renderer/editor/focus'
+import { focusAgenda, focusCompartment, focusExtensions } from '../../../src/renderer/editor/focus'
 import {
   activeEntry,
   type OutlineEntry,
   outlineEntries,
 } from '../../../src/renderer/editor/outline'
 import {
+  chapterView,
   foldsChanged,
   jumpToEntry,
   OutlineSync,
@@ -21,6 +22,7 @@ import { foldAllSections } from '../../../src/renderer/editor/sections'
 import { createState } from '../../../src/renderer/editor/setup'
 
 const DOC = '# A\nalpha text\n## a1\nmore\n# B\nbeta\n'
+const parsedState = (doc: string) => createState(doc, '\n', 'preview')
 
 const views: EditorView[] = []
 function mkView(doc = DOC): EditorView {
@@ -141,6 +143,19 @@ describe('showFirstPage', () => {
     showFirstPage(view)
     expect(view.state.selection.main.head).toBe(doc.indexOf('\n# A'))
     expect(view.state.field(quietCursor)).toBe(true)
+  })
+
+  it('with focus on it opens the agenda: no section, though the cursor is on the first heading', () => {
+    const doc = '---\ntitle: x\n---\n# A\ntext\n# B\nbeta\n'
+    const view = mkView(doc)
+    view.dispatch({ effects: focusCompartment.reconfigure(focusExtensions(true)) })
+    view.dispatch({ selection: { anchor: doc.indexOf('beta') } })
+    showFirstPage(view)
+    expect(view.state.selection.main.head).toBe(doc.indexOf('# A'))
+    expect(view.state.field(focusAgenda)).toBe(true)
+    expect(stepSection(view, 1)).toBe(true)
+    expect(view.state.selection.main.head).toBe(doc.indexOf('# A') + '# A'.length)
+    expect(view.state.field(focusAgenda)).toBe(false)
   })
 
   it('starts at the very top without a header', () => {
@@ -339,5 +354,94 @@ describe('OutlineSync', () => {
     const { sync, recentre } = setup()
     sync.invalidate()
     expect(recentre).toHaveBeenCalledTimes(1)
+  })
+
+  describe('chapters only (Present)', () => {
+    const DOC2 = '# A\nalpha\n## a1\nmore\n# B\nbeta\n## b1\nlast\n'
+    const last = (render: ReturnType<typeof setup>['render']) => {
+      const call = render.mock.calls.at(-1)
+      if (!call) throw new Error('not rendered')
+      return { folded: call[0].map((e) => e.folded), active: call[1]?.text ?? null }
+    }
+
+    it('closes every chapter but the one shown and follows the cursor', () => {
+      const { sync, render, flush, dispatch } = setup(DOC2)
+      sync.setChaptersOnly(true)
+      sync.setVisible(true)
+      flush()
+      expect(last(render)).toEqual({ folded: [false, true], active: 'A' })
+      dispatch({ selection: { anchor: DOC2.indexOf('last') } })
+      flush()
+      expect(last(render)).toEqual({ folded: [true, false], active: 'b1' })
+    })
+
+    it('the agenda has no active entry: every chapter is closed', () => {
+      const { view, sync, render, flush } = setup(DOC2)
+      view.dispatch({ effects: focusCompartment.reconfigure(focusExtensions(true)) })
+      showFirstPage(view)
+      sync.setChaptersOnly(true)
+      sync.setVisible(true)
+      flush()
+      expect(last(render)).toEqual({ folded: [true, true], active: null })
+    })
+
+    it('a chevron opens a chapter in the outline only, until another chapter is shown', () => {
+      const { view, sync, render, flush, dispatch } = setup(DOC2)
+      sync.setChaptersOnly(true)
+      sync.setVisible(true)
+      flush()
+      const b = render.mock.calls.at(-1)?.[0][1] as OutlineEntry
+      expect(sync.toggleChapter(b)).toBe(true)
+      flush()
+      expect(last(render).folded).toEqual([false, false])
+      expect(folds(view)).toEqual([])
+      dispatch({ selection: { anchor: DOC2.indexOf('beta') } })
+      flush()
+      expect(last(render).folded).toEqual([true, false])
+    })
+
+    it('a sub-entry or Edit is not handled: the caller folds the text', () => {
+      const { sync, flush } = setup(DOC2)
+      sync.setVisible(true)
+      flush()
+      const a = outlineEntries(parsedState(DOC2))[0] as OutlineEntry
+      expect(sync.toggleChapter(a)).toBe(false)
+      sync.setChaptersOnly(true)
+      flush()
+      expect(sync.toggleChapter(a.children[0] as OutlineEntry)).toBe(false)
+    })
+
+    it('fits the width on the open list, then centres and shows the closed one', () => {
+      const { sync, render, recentre, flush } = setup(DOC2)
+      sync.setChaptersOnly(true)
+      sync.setVisible(true)
+      sync.fit()
+      flush()
+      expect(render).toHaveBeenCalledTimes(2)
+      expect(render.mock.calls[0]?.[0].map((e) => e.folded)).toEqual([false, false])
+      expect(recentre).toHaveBeenCalledTimes(1)
+      expect(last(render).folded).toEqual([false, true])
+    })
+
+    it('Edit shows the text folds again', () => {
+      const { sync, render, flush } = setup(DOC2)
+      sync.setChaptersOnly(true)
+      sync.setVisible(true)
+      flush()
+      sync.setChaptersOnly(false)
+      flush()
+      expect(last(render).folded).toEqual([false, false])
+    })
+  })
+})
+
+describe('chapterView', () => {
+  it('maps an active chapter to its copy and leaves the entries untouched', () => {
+    const entries = outlineEntries(parsedState('# A\nx\n# B\ny\n'))
+    const view = chapterView(entries, entries[1] ?? null)
+    expect(view.chapter).toBe(1)
+    expect(view.active).toBe(view.entries[1])
+    expect(view.entries.map((e) => e.folded)).toEqual([true, false])
+    expect(entries.map((e) => e.folded)).toEqual([false, false])
   })
 })
