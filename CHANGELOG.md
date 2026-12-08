@@ -5,6 +5,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [26.12.1] - 2026-12-08
+
+### Fixed
+- HTML comments (`<!-- … -->`) show only in the Code view: Preview and Present hide them like the PDF does, a comment in the middle of a paragraph too; the page break `<!-- pagebreak -->` keeps its quiet rule
+
 ## [26.12.0] - 2026-12-03
 
 ### Changed

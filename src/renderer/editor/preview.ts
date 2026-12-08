@@ -223,6 +223,23 @@ function heading(cx: PreviewCx, node: SyntaxNode, level: number): void {
   }
 }
 
+/**
+ * Hides an inline comment (`Text <!-- Notiz --> weiter`), per line because a replace from a
+ * view plugin must not span a line break. Between two spaces it takes the one after it along,
+ * so the text reads with one space, as Typst sets it in the PDF.
+ */
+function hideInlineComment(cx: PreviewCx, from: number, to: number): void {
+  const doc = cx.state.doc
+  const spaced = doc.sliceString(from - 1, from) === ' ' && doc.sliceString(to, to + 1) === ' '
+  const end = spaced ? to + 1 : to
+  for (let pos = from; pos < end; ) {
+    const l = doc.lineAt(pos)
+    const stop = Math.min(l.to, end)
+    if (stop > pos) cx.out.push(hide.range(pos, stop))
+    pos = l.to + 1
+  }
+}
+
 /** Handles one node; returns false to skip its children. Task 5 extends this. */
 export function visitInline(cx: PreviewCx, ref: SyntaxNodeRef): boolean | undefined {
   const name = ref.name
@@ -277,8 +294,19 @@ export function visitInline(cx: PreviewCx, ref: SyntaxNodeRef): boolean | undefi
     cx.out.push(faint.range(ref.from, ref.from + 1))
     return
   }
-  if (name === 'CommentBlock' || name === 'Comment') {
-    cx.out.push(markDeco('mdo-comment').range(ref.from, ref.to))
+  // Comments are the writer's notes: the PDF drops them, so Preview and Present hide them and
+  // only the Code view shows them (owner, 2026-12-01). Comment blocks are hidden line by line
+  // in comments.ts (a block replace needs a state field); only the page break stays, a quiet
+  // rule drawn by visitBlock whose Markdown shows faint on the cursor line.
+  if (name === 'CommentBlock') {
+    const line = cx.state.doc.lineAt(ref.from)
+    if (ref.to <= line.to && PAGEBREAK_LINE.test(line.text)) {
+      cx.out.push(markDeco('mdo-comment').range(ref.from, ref.to))
+    }
+    return false
+  }
+  if (name === 'Comment') {
+    hideInlineComment(cx, ref.from, ref.to)
     return false
   }
   return
