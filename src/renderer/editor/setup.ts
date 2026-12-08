@@ -20,6 +20,7 @@ import {
   tooltips,
 } from '@codemirror/view'
 import type { Eol, Mode, View } from '../../shared/types'
+import { hiddenComments } from './comments'
 import { diagrams } from './diagrams'
 import { focusCompartment, focusExtensions } from './focus'
 import { footBlock } from './footblock'
@@ -109,6 +110,8 @@ export function viewExtensions(view: View): Extension {
         math.extension,
         headerFold,
         footBlock,
+        // HTML comments only in the Code view, like the PDF that drops them (comments.ts).
+        hiddenComments,
         // A new paragraph under a heading stays visible (heading-enter.ts).
         headingEnter,
       ]
